@@ -111,6 +111,8 @@ class NodePDF2MD(BaseNode):
     def handle_download_zip(self,download_url,pdf_path_obj,root_path_obj) :
         # 下载
         import requests
+        import zipfile
+        import shutil
         download_response = requests.get(download_url)
         if download_response.status_code != 200:
             logger.error(f'{download_response.status_code} no response')
@@ -118,22 +120,22 @@ class NodePDF2MD(BaseNode):
         zip_content = download_response.content
         # 保存 download zip
         download_path_obj = root_path_obj/"data"/"download"/f"{str(pdf_path_obj.stem)}.zip"
-        download_path_obj.parent.mkdir(parents=True,exist_ok=True,)
+        if download_path_obj.exists():
+            shutil.rmtree(download_path_obj)
+        download_path_obj.parent.mkdir(parents=True,exist_ok=True)  # 确保目录存在
         with open(download_path_obj, 'wb') as f:
             f.write(zip_content)
 
         # 解压
-        import zipfile
-        import shutil
         unzip_content = zipfile.ZipFile(download_path_obj)
-
         unzip_path_obj = root_path_obj/"data"/"unzip"/f"{str(pdf_path_obj.stem)}"
+        # 清空旧解析目录，并重新建立一个干净的解压目录。
         if unzip_path_obj.exists():
             shutil.rmtree(unzip_path_obj)
         unzip_path_obj.mkdir(parents=True, exist_ok=True)
         unzip_content.extractall(unzip_path_obj)
 
-        # 5. rename  full.md
+        # rename  full.md
         pdf2md_path_obj = unzip_path_obj/"full.md"
         pdf2md_path_obj = pdf2md_path_obj.rename(unzip_path_obj/ f"{pdf_path_obj.stem}.md")
 
