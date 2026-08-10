@@ -5,3 +5,5 @@ __pycache__/
 .idea/
 /data/
 ENVIRONMENT_SETUP_HANDOFF.md
+/wisdomhub/test/
+/test/

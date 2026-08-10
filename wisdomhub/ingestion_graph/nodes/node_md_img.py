@@ -5,8 +5,10 @@ from collections import deque
 from pathlib import Path
 import re
 from wisdomhub.ingestion_graph.base import BaseNode
-from wisdomhub.config.config import Md_Image_Config, VL_Model_Config
+from wisdomhub.config.config import Md_Image_Config, VL_Model_Config, MinIoConfig
 from langchain.chat_models import init_chat_model
+from urllib.parse import quote
+from wisdomhub.tool import minIO_client_tool
 
 
 class NodeMDImg(BaseNode):
@@ -52,13 +54,79 @@ class NodeMDImg(BaseNode):
                                         "after_image_content":after_image_content,
                                         "image_content":image_content,
                                         })
-        return images_content_list , md_content , md_path_obj
+        if not images_content_list:
+            return None
+        else:
+            return images_content_list, md_content, md_path_obj, state.get("file_title")
 
-    def images_context2abstract(self,images_content_list: list[dict]) -> list[dict]:
+
+    def llm_abstract(self,dq ,llm , image_content_dict):
+        current_time = time.time()
+        while dq and current_time - dq[0] > 60:
+            dq.popleft()
+
+        if dq and len(dq) == dq.maxlen:
+            wait_time = 60 - (current_time - dq[0])
+            if wait_time > 0:
+                time.sleep(wait_time)
+                current_time = time.time()
+                while dq and (current_time - dq[0]) > 60:
+                    dq.popleft()
+
+        dq.append(current_time)
+        with open(image_content_dict.get("image_path_obj"), "rb") as f:
+            image_data = f.read()
+            image_base64 = base64.b64encode(image_data).decode("utf-8")
+
+        mime_type = (mimetypes.guess_type(image_content_dict.get("image_name"))[0] or "image/jpeg")
+        image_url = (f"data:{mime_type};base64,{image_base64}")
+
+        messages = [
+            {
+                "role": "user",
+                "content": [
+                    {
+                        "type": "image_url",
+                        "image_url": {
+                            # 这个格式就是base64在使用的时候的规定
+                            "url": image_url,
+                        },
+                    },
+                    {"type": "text", "text": f"""
+                                                            这是一张图片，图片上文部分为"{image_content_dict.get("before_image_content")}"，
+                                                            下文部分为"{image_content_dict.get("after_image_content")}"，
+                                                            请用中文简要总结这张图片的摘要,字数在50字以内。"""
+                     },
+                ],
+            },
+        ]
+
+        res = llm.invoke(messages)
+
+        return res.content
+
+    def images_upload2minio(self,image_content_dict,file_title,minio_client,bucket_name):
+        image_name = image_content_dict.get("image_name")
+        object_name = f"{file_title}/{image_name}"
+
+        content_type = (mimetypes.guess_type(image_name)[0] or "application/octet-stream")
+
+
+        minio_client.fput_object(
+                bucket_name = bucket_name,
+                object_name = object_name,
+                content_type=content_type,
+                file_path = str(image_content_dict.get("image_path_obj")),
+        )
+        encoded_object_name = quote(object_name, safe="/")
+        image_url = f"http://{MinIoConfig.minio_endpoint}/{bucket_name}/{encoded_object_name}"
+
+        return image_url
+
+    def images_context2abstract(self,images_content_list: list[dict],file_title:str) -> list[dict]:
         '''
         限制算法`  打包上下文内容+图片转换为base64   通过大模型拿到abstract，然后把abstract的内容放入[]中，然后返回md_content
         '''
-
 
         llm = init_chat_model(
             model=VL_Model_Config.vl_model,
@@ -67,57 +135,21 @@ class NodeMDImg(BaseNode):
             model_provider=VL_Model_Config.vl_model_provider,
         )
         dq = deque(maxlen=30)
+        minio_client = minIO_client_tool.minio_client_init()
+        bucket_name = MinIoConfig.minio_bucket_name
         for image_content_dict in images_content_list:
-            current_time = time.time()
-            while dq and current_time - dq[0] > 60 :
-                dq.popleft()
-
-            if dq and len(dq) == dq.maxlen:
-                wait_time = 60 - (current_time - dq[0])
-                if wait_time > 0 :
-                    time.sleep(wait_time)
-                    current_time = time.time()
-                    while dq and (current_time - dq[0]) > 60 :
-                        dq.popleft()
-
-            dq.append(current_time)
-            with open(image_content_dict.get("image_path_obj") , "rb") as f:
-                image_data = f.read()
-                image_base64 = base64.b64encode(image_data).decode("utf-8")
-
-            mime_type = (mimetypes.guess_type(image_content_dict.get("image_name"))[0] or "image/jpeg")
-            image_url = (f"data:{mime_type};base64,{image_base64}")
-
-            messages = [
-                {
-                    "role": "user",
-                    "content": [
-                        {
-                            "type": "image_url",
-                            "image_url": {
-                                # 这个格式就是base64在使用的时候的规定
-                                "url": image_url,
-                            },
-                        },
-                        {"type": "text", "text": f"""
-                                                    这是一张图片，图片上文部分为"{image_content_dict.get("before_image_content")}"，
-                                                    下文部分为"{image_content_dict.get("after_image_content")}"，
-                                                    请用中文简要总结这张图片的摘要,字数在50字以内。"""
-                         },
-                    ],
-                },
-            ]
-
-            res = llm.invoke(messages)
+            res_content  = self.llm_abstract(dq,llm,image_content_dict)
+            minIO_url = self.images_upload2minio(image_content_dict,file_title,minio_client,bucket_name)
             image_content_dict.update({
-                "image_alt" : res.content
+                "image_alt" : res_content,
+                "image_src" : minIO_url,
             })
         return  images_content_list
 
 
     def new_md_content(self,md_content,md_path_obj,images_content_list: list[dict]) -> tuple[str,str]:
         '''
-        把摘要放入![]image.name 里面的[]中，然后返回 md_content,生成新的md文件,更新md_path,
+        把摘要 和 minIO 的 url放入![摘要]image_url中，然后更新/插入到 md_content,生成新的md文件,更新md_path,
         '''
         images_content_list = sorted(images_content_list,key=lambda image: image.get("image_start"),reverse=True)
 
@@ -138,16 +170,21 @@ class NodeMDImg(BaseNode):
 
 
     def process(self,state):
-        images_content_list , md_content ,md_path_obj = self.prepare_images_context(state)
+        res = self.prepare_images_context(state)
+        if res is None:
+            return {}
+        else:
+            images_content_list, md_content, md_path_obj, file_title = res
+            images_content_list = self.images_context2abstract(images_content_list, file_title)
 
-        images_content_list = self.images_context2abstract(images_content_list)
+            md_path, md_content = self.new_md_content(md_content, md_path_obj, images_content_list)
 
-        md_path , md_content =  self.new_md_content(md_content,md_path_obj,images_content_list)
+            return {
+                "md_path": md_path,
+                "md_content": md_content
+            }
 
-        return {
-            "md_path":md_path,
-            "md_content":md_content
-        }
+
 
 
 

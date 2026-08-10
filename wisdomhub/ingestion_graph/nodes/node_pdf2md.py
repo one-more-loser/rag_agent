@@ -1,5 +1,6 @@
 
 from pathlib import Path
+import io
 
 from wisdomhub.config.config import Mineru_Config
 from wisdomhub.ingestion_graph.base import BaseNode
@@ -119,21 +120,31 @@ class NodePDF2MD(BaseNode):
             raise Exception(f'{download_response.status_code} no response')
         zip_content = download_response.content
         # 保存 download zip
-        download_path_obj = root_path_obj/"data"/"download"/f"{str(pdf_path_obj.stem)}.zip"
-        if download_path_obj.exists():
-            shutil.rmtree(download_path_obj)
-        download_path_obj.parent.mkdir(parents=True,exist_ok=True)  # 确保目录存在
-        with open(download_path_obj, 'wb') as f:
-            f.write(zip_content)
+        # download_path_obj = root_path_obj/"data"/"download"/f"{str(pdf_path_obj.stem)}"
+        # if download_path_obj.exists():
+        #     shutil.rmtree(download_path_obj)
+        # download_path_obj.parent.mkdir(parents=True,exist_ok=True)  # 确保目录存在
+        # with open(download_path_obj, 'wb') as f:
+        #     f.write(zip_content)
+        #
+        # # 解压
+        # unzip_content = zipfile.ZipFile(download_path_obj)
+        # unzip_path_obj = root_path_obj/"data"/"unzip"/f"{str(pdf_path_obj.stem)}"
+        # # 清空旧解析目录，并重新建立一个干净的解压目录。
+        # if unzip_path_obj.exists():
+        #     shutil.rmtree(unzip_path_obj)
+        # unzip_path_obj.mkdir(parents=True, exist_ok=True)
+        # unzip_content.extractall(unzip_path_obj)
 
-        # 解压
-        unzip_content = zipfile.ZipFile(download_path_obj)
-        unzip_path_obj = root_path_obj/"data"/"unzip"/f"{str(pdf_path_obj.stem)}"
-        # 清空旧解析目录，并重新建立一个干净的解压目录。
+        unzip_path_obj = root_path_obj / "data" / "unzip" / pdf_path_obj.stem
+
         if unzip_path_obj.exists():
             shutil.rmtree(unzip_path_obj)
+
         unzip_path_obj.mkdir(parents=True, exist_ok=True)
-        unzip_content.extractall(unzip_path_obj)
+
+        with zipfile.ZipFile(io.BytesIO(zip_content)) as unzip_content:
+            unzip_content.extractall(unzip_path_obj)
 
         # rename  full.md
         pdf2md_path_obj = unzip_path_obj/"full.md"
