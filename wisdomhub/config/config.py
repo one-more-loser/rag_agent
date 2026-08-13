@@ -8,6 +8,17 @@ load_dotenv()
 class Mineru_Config:
     mineru_token = os.getenv("MINERU_TOKEN")
     mineru_base_url = os.getenv("MINERU_BASE_URL")
+    request_timeout = float(os.getenv("MINERU_REQUEST_TIMEOUT", "60"))
+    poll_timeout = float(os.getenv("MINERU_POLL_TIMEOUT", "900"))
+    poll_interval = float(os.getenv("MINERU_POLL_INTERVAL", "2"))
+
+
+if Mineru_Config.request_timeout <= 0:
+    raise ValueError("MINERU_REQUEST_TIMEOUT must be greater than 0")
+if Mineru_Config.poll_timeout <= 0:
+    raise ValueError("MINERU_POLL_TIMEOUT must be greater than 0")
+if Mineru_Config.poll_interval <= 0:
+    raise ValueError("MINERU_POLL_INTERVAL must be greater than 0")
 
 
 class VL_Model_Config:
@@ -19,6 +30,37 @@ class VL_Model_Config:
 
 class Md_Image_Config:
     content_length = 300
+
+
+class DocumentSubjectConfig:
+    """文档主题识别专用的模型连接参数与上下文预算。"""
+
+    api_key = os.getenv("DOCUMENT_SUBJECT_API_KEY")
+    base_url = os.getenv("DOCUMENT_SUBJECT_BASE_URL") or None
+    model_provider = os.getenv("DOCUMENT_SUBJECT_MODEL_PROVIDER", "openai")
+    model = os.getenv("DOCUMENT_SUBJECT_MODEL", "gpt-5.6-terra")
+    temperature = float(os.getenv("DOCUMENT_SUBJECT_TEMPERATURE", "0"))
+    max_chunks = int(os.getenv("DOCUMENT_SUBJECT_MAX_CHUNKS", "10"))
+    max_chars = int(os.getenv("DOCUMENT_SUBJECT_MAX_CHARS", "10000"))
+
+
+if DocumentSubjectConfig.max_chunks <= 0:
+    raise ValueError("DOCUMENT_SUBJECT_MAX_CHUNKS must be greater than 0")
+if DocumentSubjectConfig.max_chars <= 0:
+    raise ValueError("DOCUMENT_SUBJECT_MAX_CHARS must be greater than 0")
+
+
+class EmbeddingConfig:
+    bge_m3_path = os.getenv("BGE_M3_PATH")
+    bge_m3 = os.getenv("BGE_M3")
+    bge_device = os.getenv("BGE_DEVICE")
+    bge_fp16 = os.getenv("BGE_FP16") in ("True", "1")
+
+
+class MilvusConfig:
+    milvus_url = os.getenv("MILVUS_URL")
+    chunks_collection = os.getenv("CHUNKS_COLLECTION")
+    document_subject_collection = os.getenv("DOCUMENT_SUBJECT_COLLECTION")
 
 
 class BGEModelConfig:
@@ -37,11 +79,11 @@ class BGEModelConfig:
         os.getenv("BGE_TOKENIZER_LOCAL_FILES_ONLY", "false").lower() == "true"
     )
 
-    # 项目级输入上限及模板；真实 item_name/title_path 由 Embedding 节点填充。
+    # 项目级输入上限及模板；真实 document_subject/title_path 由后续节点填充。
     model_max_tokens = int(os.getenv("BGE_MODEL_MAX_TOKENS", "1024"))
     embedding_template = os.getenv(
         "BGE_EMBEDDING_TEMPLATE",
-        "item_name: {item_name}\ntitle_path: {title_path}\n"
+        "document_subject: {document_subject}\ntitle_path: {title_path}\n"
         "chunk_type: {chunk_type}\ncontent: {content}",
     )
 
@@ -78,3 +120,7 @@ class MinIoConfig:
     minio_secret_key = os.getenv("MINIO_SECRET_KEY")
     minio_bucket_name = os.getenv("MINIO_BUCKET_NAME")
     minio_img_dir = os.getenv("MINIO_IMG_DIR")
+
+class MongoConfig:
+    mongo_url = os.getenv("MONGO_URL")
+    mongo_db_name = os.getenv("MONGO_DB_NAME")

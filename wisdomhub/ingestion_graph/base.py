@@ -24,4 +24,5 @@ class BaseNode(ABC):
             return result
         except Exception as e:
             logger.error(f'{self.name} failed with error: {e}')
-            raise e
+            # 保留原始 traceback，方便直接定位真正失败的节点代码行。
+            raise

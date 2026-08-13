@@ -22,21 +22,26 @@ logging.getLogger("logger")
 
 logger.setLevel(logging.DEBUG) # 设置日志级别为DEBUG
 # 设置 日志处理器
-handler = logging.StreamHandler()
-handler.setFormatter(colorlog.ColoredFormatter(
-    '%(log_color)s%(asctime)s - %(pathname)s:%(lineno)d - %(levelname)s - %(message)s',
-    datefmt='%Y-%m-%d %H:%M:%S',
-    log_colors={
-            'DEBUG': 'cyan',
-            'INFO': 'green',
-            'WARNING': 'yellow',
-            'ERROR': 'red',
-            'CRITICAL': 'bold_red',
-        }
-))
+if not any(getattr(item, "_wisdomhub_handler", False) for item in logger.handlers):
+    handler = logging.StreamHandler()
+    handler._wisdomhub_handler = True
+    handler.setFormatter(colorlog.ColoredFormatter(
+        '%(log_color)s%(asctime)s - %(pathname)s:%(lineno)d - %(levelname)s - %(message)s',
+        datefmt='%Y-%m-%d %H:%M:%S',
+        log_colors={
+                'DEBUG': 'cyan',
+                'INFO': 'green',
+                'WARNING': 'yellow',
+                'ERROR': 'red',
+                'CRITICAL': 'bold_red',
+            }
+    ))
 
-# 将日志处理器添加到日志记录器中
-logger.addHandler(handler)
+    # 模块被测试环境重复加载时不再重复添加同一个项目日志处理器。
+    logger.addHandler(handler)
+
+for noisy_logger in ("openai", "httpcore", "httpx", "urllib3"):
+    logging.getLogger(noisy_logger).setLevel(logging.WARNING)
 
 if __name__ == '__main__':
     logger.debug('This is a debug message')

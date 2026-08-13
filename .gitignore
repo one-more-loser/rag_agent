@@ -4,6 +4,7 @@ __pycache__/
 *.pyc
 .idea/
 /data/
+/ai_models/
 ENVIRONMENT_SETUP_HANDOFF.md
 /wisdomhub/test/
 /test/

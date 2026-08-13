@@ -23,19 +23,24 @@ class NodeMDImg(BaseNode):
 
     name = "node_md_img"
 
+    def __init__(self):
+        super().__init__()
+        # 同一个图实例连续导入多篇文档时，共享一分钟内的请求记录。
+        self._request_timestamps = deque(maxlen=30)
+
     def prepare_images_context(self,state):
         md_path_obj = Path(state.get("md_path",""))
-
         md_content = state.get("md_content","")
-
         images_content_list = []
         image_pattern = re.compile( r"!\[(?P<alt>[^\]]*)\]\((?P<src>[^)]+)\)")
 
-        for match in image_pattern.finditer(md_content):
+        for image_index, match in enumerate(image_pattern.finditer(md_content)):
             image_alt = match.group("alt")  # []中的内容
             image_src = match.group("src")  # ()中的内容
             image_src_content = match.group()    # 所有内容
             image_path_obj = md_path_obj.parent/image_src  # 获取image的路径
+            if not image_path_obj.is_file():
+                raise FileNotFoundError(f"Markdown image does not exist: {image_path_obj}")
             image_name = image_path_obj.name  # 获取image的名称
             image_start = match.start()    # 图片开始的位置
             image_end = match.end()        # 图片结束的位置
@@ -44,7 +49,8 @@ class NodeMDImg(BaseNode):
             after_image_content = md_content[image_end:min(len(md_content),image_end+Md_Image_Config.content_length)] # 图片结束之后的内容
             image_content = before_image_content + image_src_content + after_image_content
 
-            images_content_list.append({"image_name": image_name,  # 图片名称
+            images_content_list.append({"image_index": image_index,
+                                        "image_name": image_name,  # 图片名称
                                         "image_alt":image_alt,
                                         "image_src": image_src,
                                         "image_path_obj":image_path_obj,
@@ -56,8 +62,13 @@ class NodeMDImg(BaseNode):
                                         })
         if not images_content_list:
             return None
-        else:
-            return images_content_list, md_content, md_path_obj, state.get("file_title")
+        file_title = state.get("file_title")
+        document_id = state.get("document_id")
+        if not file_title:
+            raise ValueError("file_title is required for image processing")
+        if not document_id:
+            raise ValueError("document_id is required for image processing")
+        return images_content_list, md_content, md_path_obj, document_id
 
 
     def llm_abstract(self,dq ,llm , image_content_dict):
@@ -103,11 +114,14 @@ class NodeMDImg(BaseNode):
 
         res = llm.invoke(messages)
 
-        return res.content
+        # 图片摘要会写入 Markdown 的 []，因此压平换行并移除会破坏语法的方括号。
+        return " ".join(res.content.split()).replace("[", "").replace("]", "")
 
-    def images_upload2minio(self,image_content_dict,file_title,minio_client,bucket_name):
+    def images_upload2minio(self,image_content_dict,document_id,minio_client,bucket_name):
         image_name = image_content_dict.get("image_name")
-        object_name = f"{file_title}/{image_name}"
+        image_index = image_content_dict.get("image_index")
+        # 文档 UUID 隔离同名文档，顺序编号隔离同一文档内的同名图片。
+        object_name = f"{document_id}/{image_index:04d}_{image_name}"
 
         content_type = (mimetypes.guess_type(image_name)[0] or "application/octet-stream")
 
@@ -123,7 +137,7 @@ class NodeMDImg(BaseNode):
 
         return image_url
 
-    def images_context2abstract(self,images_content_list: list[dict],file_title:str) -> list[dict]:
+    def images_context2abstract(self,images_content_list: list[dict],document_id:str) -> list[dict]:
         '''
         限制算法`  打包上下文内容+图片转换为base64   通过大模型拿到abstract，然后把abstract的内容放入[]中，然后返回md_content
         '''
@@ -134,12 +148,11 @@ class NodeMDImg(BaseNode):
             base_url=VL_Model_Config.vl_base_url,
             model_provider=VL_Model_Config.vl_model_provider,
         )
-        dq = deque(maxlen=30)
         minio_client = minIO_client_tool.minio_client_init()
         bucket_name = MinIoConfig.minio_bucket_name
         for image_content_dict in images_content_list:
-            res_content  = self.llm_abstract(dq,llm,image_content_dict)
-            minIO_url = self.images_upload2minio(image_content_dict,file_title,minio_client,bucket_name)
+            res_content  = self.llm_abstract(self._request_timestamps,llm,image_content_dict)
+            minIO_url = self.images_upload2minio(image_content_dict,document_id,minio_client,bucket_name)
             image_content_dict.update({
                 "image_alt" : res_content,
                 "image_src" : minIO_url,
@@ -174,8 +187,8 @@ class NodeMDImg(BaseNode):
         if res is None:
             return {}
         else:
-            images_content_list, md_content, md_path_obj, file_title = res
-            images_content_list = self.images_context2abstract(images_content_list, file_title)
+            images_content_list, md_content, md_path_obj, document_id = res
+            images_content_list = self.images_context2abstract(images_content_list, document_id)
 
             md_path, md_content = self.new_md_content(md_content, md_path_obj, images_content_list)
 

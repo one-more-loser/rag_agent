@@ -29,7 +29,5 @@ class ImportGraphState(TypedDict):
     md_content: NotRequired[str]  # 图片处理后、等待切分的 Markdown 全文。
     chunks: NotRequired[list[dict[str, Any]]]  # 文档切分节点生成的最终 Chunk 列表。
 
-    item_name: NotRequired[str]  # 主体名称识别结果，例如产品或设备名称。
-    embeddings_content: NotRequired[
-        list[dict[str, Any]]
-    ]  # 待写入 Milvus 的向量化结果。
+    document_subject: NotRequired[str]  # 文档核心主题，可适用于产品、制度、报告等内容。
+    embeddings_content: NotRequired[list[dict[str, Any]]]  # 待写入 Milvus 的向量化结果。

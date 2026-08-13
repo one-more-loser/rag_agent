@@ -57,13 +57,17 @@ class NodeStart(BaseNode):
             document_id = str(uuid4())
 
         # 文件名只用于展示和上游图片对象路径，不承担稳定文档标识职责。
-        file_title = local_file_path_obj.stem
+        # 去掉扩展名前意外存在的空格，避免 Windows 输出目录被系统自动改名。
+        file_title = local_file_path_obj.stem.strip()
+        if not file_title or file_title in {".", ".."}:
+            raise ValueError("file title must not be empty, '.' or '..'")
         suffix = local_file_path_obj.suffix.lower()
         if suffix == ".pdf":
             return {
                 "document_id": document_id,
                 "file_title": file_title,
                 "pdf_path": str(local_file_path_obj),
+                "is_md_read_enabled": False,
                 "is_pdf_read_enabled": True,
             }
         if suffix == ".md":
@@ -73,6 +77,7 @@ class NodeStart(BaseNode):
                 "file_title": file_title,
                 "md_path": str(local_file_path_obj),
                 "is_md_read_enabled": True,
+                "is_pdf_read_enabled": False,
                 "md_content": md_content,
             }
         logger.error("unsupported file type: %s", suffix)

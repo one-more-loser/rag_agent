@@ -1,9 +1,4 @@
-"""BGE Embedding 节点及其共享 Tokenizer 接口。
-
-本轮只完成 Tokenizer 的单例加载和精确 Token 计数边界，向量模型推理仍由该
-节点后续实现。``MainGraph`` 会把同一个节点实例的 ``count_tokens`` 注入文档
-切分节点，从而保证切分和最终 Embedding 校验使用相同 Tokenizer。
-"""
+"""使用本地 BGE-M3 为文档 Chunk 生成稠密向量和稀疏向量。"""
 
 import logging
 from typing import Any
@@ -13,10 +8,11 @@ from transformers import AutoTokenizer
 from wisdomhub.config.config import BGEModelConfig
 from wisdomhub.ingestion_graph.base import BaseNode
 from wisdomhub.ingestion_graph.state import ImportGraphState
+from wisdomhub.tool.bgem3_client_tool import get_bge_m3_embedding
 
 
 class NodeBGEEmbedding(BaseNode):
-    """持有 BGE Tokenizer，并在后续负责生成混合向量。"""
+    """共享 BGE Tokenizer，并把主题识别后的 Chunk 转换为混合向量。"""
 
     name = "node_bge_embedding"
 
@@ -63,16 +59,49 @@ class NodeBGEEmbedding(BaseNode):
         )
 
     def process(self, state: ImportGraphState) -> dict[str, Any]:
-        """保留当前图行为，等待后续实现真实 BGE 向量生成。
+        """分批生成向量，并把向量按原顺序回填到对应 Chunk。"""
+        chunks = state.get("chunks")
+        document_subject = state.get("document_subject")
+        if not chunks:
+            raise ValueError("chunks不能为空")
+        if not document_subject:
+            raise ValueError("document_subject不能为空")
 
-        Args:
-            state: 已包含 ``chunks`` 和 ``item_name`` 的导入图状态。
+        # 与老师只拼接 item_name + content 不同：我们的主题不限于产品，因此把
+        # document_subject、title_path、chunk_type 和正文统一放入检索文本。
+        embedding_contents: list[str] = []
+        for chunk in chunks:
+            title_path = " > ".join(chunk["title_path"])
+            embedding_content = BGEModelConfig.embedding_template.format(
+                document_subject=document_subject,
+                title_path=title_path,
+                chunk_type=chunk["chunk_type"],
+                content=chunk["content"],
+            )
 
-        Returns:
-            当前 State 的浅拷贝。本轮不伪造向量，也不修改 Chunk。
+            # 切分节点只控制正文长度；加入主题和标题路径后还要做最终 Token 校验，
+            # 超限时直接报错，不能静默截断正文导致向量内容与数据库正文不一致。
+            if self.count_tokens(embedding_content) > BGEModelConfig.model_max_tokens:
+                raise ValueError(
+                    f"Chunk {chunk['chunk_id']} 的最终 Embedding 内容超过 Token 上限"
+                )
+            embedding_contents.append(embedding_content)
 
-        Notes:
-            后续实现必须使用 ``self._tokenizer`` 和配置模板做最终 Token 校验，
-            且不能静默截断 Chunk 正文。
-        """
-        return dict(state)
+        # 沿用老师每批 3 条的处理方式，避免一次向显存送入过多 Chunk。
+        for start in range(0, len(chunks), 3):
+            chunk_batch = chunks[start : start + 3]
+            content_batch = embedding_contents[start : start + 3]
+            embedding = get_bge_m3_embedding(content_batch)
+            if (
+                len(embedding["dense"]) != len(chunk_batch)
+                or len(embedding["sparse"]) != len(chunk_batch)
+            ):
+                raise RuntimeError("BGE returned a vector count different from the input batch")
+
+            # dense 和 sparse 的顺序与输入文本一致，因此按批内索引一一回填。
+            for index, chunk in enumerate(chunk_batch):
+                chunk["dense_vector"] = embedding["dense"][index]
+                chunk["sparse_vector"] = embedding["sparse"][index]
+
+        # 与老师不同：不写入固定磁盘路径的 JSON 备份，结果直接交给 Milvus 节点。
+        return {"chunks": chunks}
